@@ -111,12 +111,12 @@ function getTursoAdapter(): any {
   // 动态导入适配器以避免客户端打包
   const { TursoAdapter } = require('./turso-adapter');
 
-  const tursoUrl = process.env.TURSO_URL;
-  const tursoToken = process.env.TURSO_TOKEN;
+  const tursoUrl = process.env.TURSO_URL || process.env.TURSO_DATABASE_URL;
+  const tursoToken = process.env.TURSO_TOKEN || process.env.TURSO_AUTH_TOKEN;
 
   if (!tursoUrl || !tursoToken) {
     throw new Error(
-      'TURSO_URL and TURSO_TOKEN env variables must be set for Turso storage'
+      'TURSO_URL and TURSO_TOKEN (or TURSO_DATABASE_URL and TURSO_AUTH_TOKEN) env variables must be set for Turso storage'
     );
   }
 
