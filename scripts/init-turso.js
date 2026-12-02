@@ -164,12 +164,12 @@ async function ensureDefaultAdmin(client) {
 }
 
 async function initTursoDatabase() {
-  const tursoUrl = process.env.TURSO_URL;
-  const tursoToken = process.env.TURSO_TOKEN;
+  const tursoUrl = process.env.TURSO_URL || process.env.TURSO_DATABASE_URL;
+  const tursoToken = process.env.TURSO_TOKEN || process.env.TURSO_AUTH_TOKEN;
 
   if (!tursoUrl || !tursoToken) {
     console.error(
-      '❌ TURSO_URL and TURSO_TOKEN environment variables must be set'
+      '❌ TURSO_URL/TURSO_DATABASE_URL and TURSO_TOKEN/TURSO_AUTH_TOKEN environment variables must be set'
     );
     console.error('');
     console.error('Example:');
