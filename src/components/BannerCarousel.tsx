@@ -22,7 +22,6 @@ import {
   getGenreNames,
   getTMDBImageUrl,
 } from '@/lib/tmdb.client';
-import { getDoubanDetail } from '@/lib/douban.client';
 
 import ProxyImage from '@/components/ProxyImage';
 
@@ -324,54 +323,6 @@ export default function BannerCarousel({
 
     fetchTrending();
   }, [shouldLoad]);
-
-  // 前端获取豆瓣预告片
-  useEffect(() => {
-    // 只有在启用预告片、数据源是豆瓣、有数据且未加载预告片时才执行
-    if (
-      !enableTrailers ||
-      dataSource !== 'Douban' ||
-      items.length === 0 ||
-      trailersLoaded
-    ) {
-      return;
-    }
-
-    const fetchDoubanTrailers = async () => {
-      try {
-        // 为每个项目获取预告片
-        const itemsWithTrailers = await Promise.all(
-          items.map(async (item) => {
-            try {
-              // 使用统一的豆瓣详情获取函数（会根据用户配置的代理设置自动选择请求方式）
-              const detail = await getDoubanDetail(item.id.toString());
-
-              // 获取预告片链接（取第一个）
-              const trailerUrl =
-                detail.trailers && detail.trailers.length > 0
-                  ? detail.trailers[0].video_url
-                  : null;
-
-              return {
-                ...item,
-                trailer_url: trailerUrl,
-              };
-            } catch (error) {
-              console.error(`获取豆瓣电影 ${item.id} 预告片失败:`, error);
-              return item;
-            }
-          })
-        );
-
-        setItems(itemsWithTrailers);
-        setTrailersLoaded(true);
-      } catch (error) {
-        console.error('获取豆瓣预告片失败:', error);
-      }
-    };
-
-    fetchDoubanTrailers();
-  }, [enableTrailers, dataSource, items.length, trailersLoaded]);
 
   // 切换轮播图时重置静音状态
   useEffect(() => {

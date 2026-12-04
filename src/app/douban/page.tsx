@@ -8,11 +8,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { GetBangumiCalendarData } from '@/lib/bangumi.client';
 import {
-  getDoubanCategories,
-  getDoubanList,
-  getDoubanRecommends,
-} from '@/lib/douban.client';
-import { DoubanItem, DoubanResult } from '@/lib/types';
+  getTMDBDiscover,
+  resolveGenreId,
+  resolveRegion,
+  resolveSort,
+  TMDBDiscoverClientParams,
+  TMDBDiscoverItem,
+} from '@/lib/tmdb-discover.client';
+import { DoubanResult } from '@/lib/types';
 
 import BangumiScheduleTimeline from '@/components/BangumiScheduleTimeline';
 import DoubanCardSkeleton from '@/components/DoubanCardSkeleton';
@@ -23,7 +26,7 @@ import VideoCard from '@/components/VideoCard';
 
 function DoubanPageClient() {
   const searchParams = useSearchParams();
-  const [doubanData, setDoubanData] = useState<DoubanItem[]>([]);
+  const [doubanData, setDoubanData] = useState<TMDBDiscoverItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [currentPage, setCurrentPage] = useState(0);
   const [hasMore, setHasMore] = useState(true);
@@ -247,30 +250,147 @@ function DoubanPageClient() {
     []
   );
 
-  // 生成API请求参数的辅助函数
-  const getRequestParams = useCallback(
-    (pageStart: number) => {
-      // 当type为tv或show时，kind统一为'tv'，category使用type本身
-      if (type === 'tv' || type === 'show') {
+  // 把当前选择器状态映射为 TMDB discover 参数；
+  // 返回 null 表示不走 discover（自定义分类未找到对应项时由调用方报错）
+  const buildDiscoverParams = useCallback(
+    (page: number): TMDBDiscoverClientParams | null => {
+      const ml = multiLevelValues;
+      const sort = resolveSort(ml.sort || 'T');
+      // 多级选择器传给父组件的是中文 label：'2020年代' -> '2020s'，'更早' -> 'earlier'
+      const yearParam =
+        !ml.year || ml.year === 'all'
+          ? undefined
+          : ml.year === '更早'
+            ? 'earlier'
+            : ml.year.endsWith('年代')
+              ? `${ml.year.slice(0, 4)}s`
+              : ml.year;
+      const mlRegion =
+        ml.region && ml.region !== 'all' ? resolveRegion(ml.region) : {};
+
+      // 自定义分类：按名称映射到 TMDB 类型（线上 CUSTOM_CATEGORIES 为空，此分支基本不走）
+      if (type === 'custom') {
+        const selectedCategory = customCategories.find(
+          (cat) =>
+            cat.type === primarySelection && cat.query === secondarySelection
+        );
+        if (!selectedCategory) return null;
         return {
-          kind: 'tv' as const,
-          category: type,
-          type: secondarySelection,
-          pageLimit: 25,
-          pageStart,
+          kind: selectedCategory.type,
+          genre: resolveGenreId(selectedCategory.type, selectedCategory.query),
+          sort: 'popularity',
+          page,
         };
       }
 
-      // 电影类型保持原逻辑
-      return {
-        kind: type as 'tv' | 'movie',
-        category: primarySelection,
-        type: secondarySelection,
-        pageLimit: 25,
-        pageStart,
-      };
+      // 动漫：番剧 / 剧场版走 TMDB 动画类型（每日放送走 Bangumi，不进这里）
+      if (type === 'anime') {
+        return {
+          kind: primarySelection === '番剧' ? 'tv' : 'movie',
+          genre: 16,
+          ...mlRegion,
+          year: yearParam,
+          sort,
+          page,
+        };
+      }
+
+      // 电影
+      if (type === 'movie') {
+        const secondaryRegion =
+          secondarySelection && secondarySelection !== '全部'
+            ? resolveRegion(secondarySelection)
+            : {};
+        // “全部”走多级筛选（类型 / 地区 / 年代 / 排序）
+        if (primarySelection === '全部') {
+          return {
+            kind: 'movie',
+            genre: resolveGenreId('movie', ml.type),
+            ...mlRegion,
+            year: yearParam,
+            sort,
+            page,
+          };
+        }
+        if (primarySelection === '热门') {
+          return { kind: 'movie', sort: 'popularity', ...secondaryRegion, page };
+        }
+        if (primarySelection === '最新') {
+          return { kind: 'movie', sort: 'newest', ...secondaryRegion, page };
+        }
+        if (primarySelection === '豆瓣高分') {
+          return { kind: 'movie', sort: 'rating', ...secondaryRegion, page };
+        }
+        if (primarySelection === '冷门佳片') {
+          return {
+            kind: 'movie',
+            sort: 'rating',
+            voteCountGte: 100,
+            voteCountLte: 2000,
+            ...secondaryRegion,
+            page,
+          };
+        }
+        // 兜底：按一级分类名映射类型
+        return {
+          kind: 'movie',
+          genre: resolveGenreId('movie', primarySelection),
+          sort: 'popularity',
+          ...secondaryRegion,
+          page,
+        };
+      }
+
+      // 电视剧 / 综艺
+      if (type === 'tv' || type === 'show') {
+        const showGenre = type === 'show' ? 10764 : undefined; // 综艺默认真人秀
+        if (primarySelection === '全部') {
+          return {
+            kind: 'tv',
+            genre: resolveGenreId('tv', ml.type) ?? showGenre,
+            ...mlRegion,
+            year: yearParam,
+            sort,
+            page,
+          };
+        }
+        // 最近热门：按二级选择过滤
+        let extra: { lang?: string; country?: string; genre?: number } = {};
+        if (type === 'tv') {
+          switch (secondarySelection) {
+            case 'tv_domestic':
+              extra = { lang: 'zh' };
+              break;
+            case 'tv_american':
+              extra = { lang: 'en' };
+              break;
+            case 'tv_japanese':
+              extra = { lang: 'ja', country: 'JP' };
+              break;
+            case 'tv_korean':
+              extra = { lang: 'ko', country: 'KR' };
+              break;
+            case 'tv_animation':
+              extra = { genre: 16 };
+              break;
+            case 'tv_documentary':
+              extra = { genre: 99 };
+              break;
+            default:
+              break;
+          }
+        } else {
+          extra = { genre: 10764 };
+          if (secondarySelection === 'show_domestic') {
+            extra = { genre: 10764, lang: 'zh' };
+          }
+        }
+        return { kind: 'tv', sort: 'popularity', ...extra, page };
+      }
+
+      return { kind: 'movie', sort: 'popularity', page };
     },
-    [type, primarySelection, secondarySelection]
+    [type, primarySelection, secondarySelection, multiLevelValues, customCategories]
   );
 
   // 防抖的数据加载函数
@@ -295,24 +415,7 @@ function DoubanPageClient() {
 
       let data: DoubanResult;
 
-      if (type === 'custom') {
-        // 自定义分类模式：根据选中的一级和二级选项获取对应的分类
-        const selectedCategory = customCategories.find(
-          (cat) =>
-            cat.type === primarySelection && cat.query === secondarySelection
-        );
-
-        if (selectedCategory) {
-          data = await getDoubanList({
-            tag: selectedCategory.query,
-            type: selectedCategory.type,
-            pageLimit: 25,
-            pageStart: 0,
-          });
-        } else {
-          throw new Error('没有找到对应的分类');
-        }
-      } else if (type === 'anime' && primarySelection === '每日放送') {
+      if (type === 'anime' && primarySelection === '每日放送') {
         const calendarData = await GetBangumiCalendarData();
         const weekdayData = calendarData.find(
           (item) => item.weekday.en === selectedWeekday
@@ -339,48 +442,13 @@ function DoubanPageClient() {
         } else {
           throw new Error('没有找到对应的日期');
         }
-      } else if (type === 'anime') {
-        data = await getDoubanRecommends({
-          kind: primarySelection === '番剧' ? 'tv' : 'movie',
-          pageLimit: 25,
-          pageStart: 0,
-          category: '动画',
-          format: primarySelection === '番剧' ? '电视剧' : '',
-          region: multiLevelValues.region
-            ? (multiLevelValues.region as string)
-            : '',
-          year: multiLevelValues.year ? (multiLevelValues.year as string) : '',
-          platform: multiLevelValues.platform
-            ? (multiLevelValues.platform as string)
-            : '',
-          sort: multiLevelValues.sort ? (multiLevelValues.sort as string) : '',
-          label: multiLevelValues.label
-            ? (multiLevelValues.label as string)
-            : '',
-        });
-      } else if (primarySelection === '全部') {
-        data = await getDoubanRecommends({
-          kind: type === 'show' ? 'tv' : (type as 'tv' | 'movie'),
-          pageLimit: 25,
-          pageStart: 0, // 初始数据加载始终从第一页开始
-          category: multiLevelValues.type
-            ? (multiLevelValues.type as string)
-            : '',
-          format: type === 'show' ? '综艺' : type === 'tv' ? '电视剧' : '',
-          region: multiLevelValues.region
-            ? (multiLevelValues.region as string)
-            : '',
-          year: multiLevelValues.year ? (multiLevelValues.year as string) : '',
-          platform: multiLevelValues.platform
-            ? (multiLevelValues.platform as string)
-            : '',
-          sort: multiLevelValues.sort ? (multiLevelValues.sort as string) : '',
-          label: multiLevelValues.label
-            ? (multiLevelValues.label as string)
-            : '',
-        });
       } else {
-        data = await getDoubanCategories(getRequestParams(0));
+        // 其余情况统一走 TMDB discover（电影 / 电视剧 / 综艺 / 动漫番剧剧场版 / 自定义）
+        const params = buildDiscoverParams(1);
+        if (!params) {
+          throw new Error('没有找到对应的分类');
+        }
+        data = await getTMDBDiscover(params);
       }
 
       if (data.code === 200) {
@@ -409,7 +477,7 @@ function DoubanPageClient() {
     secondarySelection,
     multiLevelValues,
     selectedWeekday,
-    getRequestParams,
+    buildDiscoverParams,
     customCategories,
   ]);
 
@@ -465,83 +533,20 @@ function DoubanPageClient() {
           setIsLoadingMore(true);
 
           let data: DoubanResult;
-          if (type === 'custom') {
-            // 自定义分类模式：根据选中的一级和二级选项获取对应的分类
-            const selectedCategory = customCategories.find(
-              (cat) =>
-                cat.type === primarySelection &&
-                cat.query === secondarySelection
-            );
-
-            if (selectedCategory) {
-              data = await getDoubanList({
-                tag: selectedCategory.query,
-                type: selectedCategory.type,
-                pageLimit: 25,
-                pageStart: currentPage * 25,
-              });
-            } else {
-              throw new Error('没有找到对应的分类');
-            }
-          } else if (type === 'anime' && primarySelection === '每日放送') {
+          if (type === 'anime' && primarySelection === '每日放送') {
             // 每日放送模式下，不进行数据请求，返回空数据
             data = {
               code: 200,
               message: 'success',
               list: [],
             };
-          } else if (type === 'anime') {
-            data = await getDoubanRecommends({
-              kind: primarySelection === '番剧' ? 'tv' : 'movie',
-              pageLimit: 25,
-              pageStart: currentPage * 25,
-              category: '动画',
-              format: primarySelection === '番剧' ? '电视剧' : '',
-              region: multiLevelValues.region
-                ? (multiLevelValues.region as string)
-                : '',
-              year: multiLevelValues.year
-                ? (multiLevelValues.year as string)
-                : '',
-              platform: multiLevelValues.platform
-                ? (multiLevelValues.platform as string)
-                : '',
-              sort: multiLevelValues.sort
-                ? (multiLevelValues.sort as string)
-                : '',
-              label: multiLevelValues.label
-                ? (multiLevelValues.label as string)
-                : '',
-            });
-          } else if (primarySelection === '全部') {
-            data = await getDoubanRecommends({
-              kind: type === 'show' ? 'tv' : (type as 'tv' | 'movie'),
-              pageLimit: 25,
-              pageStart: currentPage * 25,
-              category: multiLevelValues.type
-                ? (multiLevelValues.type as string)
-                : '',
-              format: type === 'show' ? '综艺' : type === 'tv' ? '电视剧' : '',
-              region: multiLevelValues.region
-                ? (multiLevelValues.region as string)
-                : '',
-              year: multiLevelValues.year
-                ? (multiLevelValues.year as string)
-                : '',
-              platform: multiLevelValues.platform
-                ? (multiLevelValues.platform as string)
-                : '',
-              sort: multiLevelValues.sort
-                ? (multiLevelValues.sort as string)
-                : '',
-              label: multiLevelValues.label
-                ? (multiLevelValues.label as string)
-                : '',
-            });
           } else {
-            data = await getDoubanCategories(
-              getRequestParams(currentPage * 25)
-            );
+            // 其余情况统一走 TMDB discover；TMDB 每页 20 条，页码 = currentPage + 1
+            const params = buildDiscoverParams(currentPage + 1);
+            if (!params) {
+              throw new Error('没有找到对应的分类');
+            }
+            data = await getTMDBDiscover(params);
           }
 
           if (data.code === 200) {
@@ -575,6 +580,7 @@ function DoubanPageClient() {
     customCategories,
     multiLevelValues,
     selectedWeekday,
+    buildDiscoverParams,
   ]);
 
   // 设置滚动监听
@@ -768,7 +774,7 @@ function DoubanPageClient() {
     if (type === 'anime' && primarySelection === '每日放送') {
       return '来自 Bangumi 番组计划的精选内容';
     }
-    return '来自豆瓣的精选内容';
+    return '来自 TMDB 的精选内容';
   };
 
   const getActivePath = () => {
@@ -837,23 +843,30 @@ function DoubanPageClient() {
                     <DoubanCardSkeleton key={index} />
                   ))
                 : // 显示实际数据
-                  doubanData.map((item, index) => (
-                    <div key={`${item.title}-${index}`} className='w-full'>
-                      <VideoCard
-                        from='douban'
-                        title={item.title}
-                        poster={item.poster}
-                        douban_id={Number(item.id)}
-                        rate={item.rate}
-                        year={item.year}
-                        type={type === 'movie' ? 'movie' : ''} // 电影类型严格控制，tv 不控
-                        isBangumi={
-                          type === 'anime' && primarySelection === '每日放送'
-                        }
-                        isAnime={type === 'anime'}
-                      />
-                    </div>
-                  ))}
+                  doubanData.map((item, index) => {
+                    // 动漫「每日放送」是 Bangumi 数据，保持 douban 通道（实为 Bangumi ID）；
+                    // 其余全部走 TMDB
+                    const isBangumiItem =
+                      type === 'anime' && primarySelection === '每日放送';
+                    return (
+                      <div key={`${item.title}-${index}`} className='w-full'>
+                        <VideoCard
+                          from={isBangumiItem ? 'douban' : 'tmdb'}
+                          title={item.title}
+                          poster={item.poster}
+                          douban_id={
+                            isBangumiItem ? Number(item.id) : undefined
+                          }
+                          tmdb_id={!isBangumiItem ? item.tmdb_id : undefined}
+                          rate={item.rate}
+                          year={item.year}
+                          type={type === 'movie' ? 'movie' : ''} // 电影类型严格控制，tv 不控
+                          isBangumi={isBangumiItem}
+                          isAnime={type === 'anime'}
+                        />
+                      </div>
+                    );
+                  })}
             </div>
           )}
 

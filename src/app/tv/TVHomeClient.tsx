@@ -11,6 +11,10 @@ import {
   PlayRecord,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
+import {
+  getTMDBDiscover,
+  resolveDoubanTag,
+} from '@/lib/tmdb-discover.client';
 
 import { TVCardMenuHandler } from '@/components/tv/TVCard';
 import TVLayout from '@/components/tv/TVLayout';
@@ -18,18 +22,20 @@ import TVRecordMenu from '@/components/tv/TVRecordMenu';
 import TVRow from '@/components/tv/TVRow';
 import { TVItem, TVSection } from '@/components/tv/types';
 
-async function loadDouban(
+// TV 区统一走 TMDB discover（豆瓣已下线）；tag 为旧豆瓣分类名，做映射
+async function loadTMDB(
   kind: 'movie' | 'tv',
   tag: string,
   type: TVItem['type']
 ): Promise<TVItem[]> {
-  const res = await fetch(
-    `/api/douban?type=${kind}&tag=${encodeURIComponent(tag)}&pageSize=12`,
-    { cache: 'no-store' }
-  );
-  if (!res.ok) return [];
-  const data = await res.json();
-  return (data.list || []).map((item: TVItem) => ({ ...item, type }));
+  const data = await getTMDBDiscover({
+    kind,
+    ...resolveDoubanTag(kind, tag),
+    page: 1,
+  });
+  return (data.list || [])
+    .slice(0, 12)
+    .map((item: TVItem) => ({ ...item, type }));
 }
 
 function hrefFromKey(
@@ -135,10 +141,10 @@ export default function TVHomeClient() {
         await Promise.all([
           getAllPlayRecords().catch(() => ({})),
           getAllFavorites().catch(() => ({})),
-          loadDouban('movie', '热门', 'movie').catch(() => []),
-          loadDouban('tv', '热门', 'tv').catch(() => []),
-          loadDouban('tv', '动画', 'tv').catch(() => []),
-          loadDouban('tv', '综艺', 'tv').catch(() => []),
+          loadTMDB('movie', '热门', 'movie').catch(() => []),
+          loadTMDB('tv', '热门', 'tv').catch(() => []),
+          loadTMDB('tv', '动画', 'tv').catch(() => []),
+          loadTMDB('tv', '综艺', 'tv').catch(() => []),
         ]);
       if (!alive) return;
 

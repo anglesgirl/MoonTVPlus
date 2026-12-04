@@ -5,22 +5,29 @@ import { useEffect, useState } from 'react';
 
 import { processImageUrl } from '@/lib/utils';
 
+import {
+  getTMDBDiscover,
+  resolveDoubanTag,
+} from '@/lib/tmdb-discover.client';
+
 import TVLayout from './TVLayout';
 import TVRow from './TVRow';
 import { TVItem, TVSection } from './types';
 
-async function loadDouban(
+// TV 区统一走 TMDB discover（豆瓣已下线）；tag 为旧豆瓣分类名，做映射
+async function loadTMDB(
   kind: 'movie' | 'tv',
   tag: string,
   type: TVItem['type']
 ): Promise<TVItem[]> {
-  const res = await fetch(
-    `/api/douban?type=${kind}&tag=${encodeURIComponent(tag)}&pageSize=12`,
-    { cache: 'no-store' }
-  );
-  if (!res.ok) throw new Error('load failed');
-  const data = await res.json();
-  return (data.list || []).map((item: TVItem) => ({ ...item, type }));
+  const data = await getTMDBDiscover({
+    kind,
+    ...resolveDoubanTag(kind, tag),
+    page: 1,
+  });
+  return (data.list || [])
+    .slice(0, 12)
+    .map((item: TVItem) => ({ ...item, type }));
 }
 
 export default function TVBrowsePage({
@@ -53,7 +60,7 @@ export default function TVBrowsePage({
         title: section.title,
         subtitle: section.subtitle,
         href: section.href,
-        items: await loadDouban(section.kind, section.tag, section.type),
+        items: await loadTMDB(section.kind, section.tag, section.type),
       }))
     ).then((results) => {
       if (!alive) return;

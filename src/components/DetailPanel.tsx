@@ -735,41 +735,7 @@ const DetailPanel: React.FC<DetailPanelProps> = ({
           return;
         }
 
-        // 使用豆瓣ID
-        if (doubanId && !isBangumi) {
-          setCurrentSource('douban');
-          setOriginalSource('douban');
-          const response = await fetch(`/api/douban/detail?id=${doubanId}`);
-          if (!response.ok) {
-            throw new Error('获取豆瓣详情失败');
-          }
-          const data = await response.json();
-
-          const detailData = {
-            title: data.title,
-            originalTitle: data.original_title,
-            year: data.year,
-            poster: data.pic?.large || data.pic?.normal || poster,
-            rating: data.rating
-              ? {
-                  value: data.rating.value,
-                  count: data.rating.count,
-                }
-              : undefined,
-            intro: data.intro,
-            genres: data.genres,
-            directors: data.directors,
-            actors: data.actors,
-            countries: data.countries,
-            languages: data.languages,
-            duration: data.durations?.[0],
-            episodesCount: data.episodes_count,
-          };
-          setDetailData(detailData);
-          setOriginalDetailData(detailData);
-          return;
-        }
-
+        // 豆瓣已下线：不再用豆瓣 ID 拉详情，直接走 TMDB 搜索
         // 使用 TMDB 搜索
         if (title) {
           setCurrentSource('tmdb');

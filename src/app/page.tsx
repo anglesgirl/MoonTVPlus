@@ -18,9 +18,8 @@ import {
   BangumiCalendarData,
   GetBangumiCalendarData,
 } from '@/lib/bangumi.client';
-import { getDoubanCategories } from '@/lib/douban.client';
+import { getTMDBDiscover, TMDBDiscoverItem } from '@/lib/tmdb-discover.client';
 import { getTMDBImageUrl, TMDBItem } from '@/lib/tmdb.client';
-import { DoubanItem } from '@/lib/types';
 import { base58Encode, processImageUrl } from '@/lib/utils';
 
 import AIChatPanel from '@/components/AIChatPanel';
@@ -44,9 +43,9 @@ interface HomeModule {
 
 function HomeClient() {
   // 移除了 activeTab 状态，收藏夹功能已移到 UserMenu
-  const [hotMovies, setHotMovies] = useState<DoubanItem[]>([]);
-  const [hotTvShows, setHotTvShows] = useState<DoubanItem[]>([]);
-  const [hotVarietyShows, setHotVarietyShows] = useState<DoubanItem[]>([]);
+  const [hotMovies, setHotMovies] = useState<TMDBDiscoverItem[]>([]);
+  const [hotTvShows, setHotTvShows] = useState<TMDBDiscoverItem[]>([]);
+  const [hotVarietyShows, setHotVarietyShows] = useState<TMDBDiscoverItem[]>([]);
   const [hotDuanju, setHotDuanju] = useState<any[]>([]);
   const [upcomingContent, setUpcomingContent] = useState<TMDBItem[]>([]);
   const [bangumiCalendarData, setBangumiCalendarData] = useState<
@@ -454,26 +453,27 @@ function HomeClient() {
             varietyShowsData,
             bangumiCalendarData,
           ] = await Promise.all([
-            getDoubanCategories({
+            getTMDBDiscover({
               kind: 'movie',
-              category: '热门',
-              type: '全部',
+              sort: 'popularity',
+              page: 1,
             }).catch((error) => {
               console.error('获取热门电影数据失败:', error);
               return null;
             }),
-            getDoubanCategories({
+            getTMDBDiscover({
               kind: 'tv',
-              category: 'tv',
-              type: 'tv',
+              sort: 'popularity',
+              page: 1,
             }).catch((error) => {
               console.error('获取热门剧集数据失败:', error);
               return null;
             }),
-            getDoubanCategories({
+            getTMDBDiscover({
               kind: 'tv',
-              category: 'show',
-              type: 'show',
+              genre: 10764,
+              sort: 'popularity',
+              page: 1,
             }).catch((error) => {
               console.error('获取热门综艺数据失败:', error);
               return null;
@@ -605,8 +605,8 @@ function HomeClient() {
                         year={movie.year}
                         rate={movie.rate}
                         type='movie'
-                        from='douban'
-                        douban_id={movie.id ? parseInt(movie.id) : undefined}
+                        from='tmdb'
+                        tmdb_id={movie.tmdb_id}
                       />
                     </div>
                   ))}
@@ -781,8 +781,8 @@ function HomeClient() {
                         year={tvShow.year}
                         rate={tvShow.rate}
                         type='tv'
-                        from='douban'
-                        douban_id={tvShow.id ? parseInt(tvShow.id) : undefined}
+                        from='tmdb'
+                        tmdb_id={tvShow.tmdb_id}
                       />
                     </div>
                   ))}
@@ -828,10 +828,8 @@ function HomeClient() {
                         year={varietyShow.year}
                         rate={varietyShow.rate}
                         type='tv'
-                        from='douban'
-                        douban_id={
-                          varietyShow.id ? parseInt(varietyShow.id) : undefined
-                        }
+                        from='tmdb'
+                        tmdb_id={varietyShow.tmdb_id}
                       />
                     </div>
                   ))}

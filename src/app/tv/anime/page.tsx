@@ -7,6 +7,10 @@ import {
   BangumiCalendarData,
   GetBangumiCalendarData,
 } from '@/lib/bangumi.client';
+import {
+  getTMDBDiscover,
+  resolveDoubanTag,
+} from '@/lib/tmdb-discover.client';
 
 import TVLayout from '@/components/tv/TVLayout';
 import TVRow from '@/components/tv/TVRow';
@@ -22,18 +26,20 @@ const weekdayMap: Record<string, string> = {
   Sun: '周日',
 };
 
-async function loadDouban(
+// TV 动漫区统一走 TMDB discover（豆瓣已下线）；tag 为旧豆瓣分类名，做映射
+async function loadTMDB(
   kind: 'movie' | 'tv',
   tag: string,
   type: TVItem['type']
 ): Promise<TVItem[]> {
-  const res = await fetch(
-    `/api/douban?type=${kind}&tag=${encodeURIComponent(tag)}&pageSize=12`,
-    { cache: 'no-store' }
-  );
-  if (!res.ok) return [];
-  const data = await res.json();
-  return (data.list || []).map((item: TVItem) => ({ ...item, type }));
+  const data = await getTMDBDiscover({
+    kind,
+    ...resolveDoubanTag(kind, tag),
+    page: 1,
+  });
+  return (data.list || [])
+    .slice(0, 12)
+    .map((item: TVItem) => ({ ...item, type }));
 }
 
 function bangumiToItem(anime: BangumiCalendarData['items'][number]): TVItem {
@@ -73,10 +79,10 @@ export default function TVAnimePage() {
       const [calendarData, hotAnime, jpAnime, cnAnime, animeMovies] =
         await Promise.all([
           GetBangumiCalendarData().catch(() => []),
-          loadDouban('tv', '动画', 'tv').catch(() => []),
-          loadDouban('tv', '日本动画', 'tv').catch(() => []),
-          loadDouban('tv', '国产动画', 'tv').catch(() => []),
-          loadDouban('movie', '动画', 'movie').catch(() => []),
+          loadTMDB('tv', '动画', 'tv').catch(() => []),
+          loadTMDB('tv', '日本动画', 'tv').catch(() => []),
+          loadTMDB('tv', '国产动画', 'tv').catch(() => []),
+          loadTMDB('movie', '动画', 'movie').catch(() => []),
         ]);
       if (!alive) return;
       setCalendar(calendarData);

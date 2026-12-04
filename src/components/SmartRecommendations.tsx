@@ -2,9 +2,6 @@
 
 import { useCallback,useEffect, useState } from 'react';
 
-import { useEnableComments } from '@/hooks/useEnableComments';
-import { useRecommendationDataSource } from '@/hooks/useRecommendationDataSource';
-
 import ScrollableRow from '@/components/ScrollableRow';
 import VideoCard from '@/components/VideoCard';
 
@@ -15,7 +12,6 @@ import {
 } from '@/lib/recommendations/cache';
 
 interface Recommendation {
-  doubanId?: string;
   tmdbId?: number;
   title: string;
   poster: string;
@@ -24,48 +20,15 @@ interface Recommendation {
 }
 
 interface SmartRecommendationsProps {
-  doubanId?: number;
   videoTitle: string;
 }
 
+// 推荐统一走 TMDB（豆瓣已下线）
 export default function SmartRecommendations({
-  doubanId,
   videoTitle,
 }: SmartRecommendationsProps) {
   const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
   const [loading, setLoading] = useState(false);
-
-  const enableComments = useEnableComments();
-  const recommendationDataSource = useRecommendationDataSource();
-
-  // 是否允许在豆瓣数据为空/失败时回退到 TMDB（仅混合模式）
-  const allowTmdbFallback = useCallback(() => {
-    const dataSource = recommendationDataSource || 'Mixed';
-    // 纯 TMDB / 纯豆瓣模式不回退；Mixed 及未知模式回退 TMDB
-    return dataSource !== 'TMDB' && dataSource !== 'Douban';
-  }, [recommendationDataSource]);
-
-  // 决定使用哪个数据源
-  const getDataSource = useCallback(() => {
-    // 如果没有配置，默认使用混合模式
-    const dataSource = recommendationDataSource || 'Mixed';
-
-    switch (dataSource) {
-      case 'TMDB':
-        return 'tmdb';
-      case 'Douban':
-        // 豆瓣类型需要检查开关和豆瓣ID
-        return enableComments && doubanId ? 'douban' : null;
-      case 'Mixed':
-        // 混合模式：优先豆瓣，无豆瓣ID或关闭评论开关时使用TMDB
-        if (!enableComments || !doubanId) {
-          return 'tmdb';
-        }
-        return 'douban';
-      default:
-        return doubanId && enableComments ? 'douban' : 'tmdb';
-    }
-  }, [recommendationDataSource, enableComments, doubanId]);
 
   const fetchTMDBRecommendations = useCallback(async () => {
     if (!videoTitle) return;
@@ -129,73 +92,13 @@ export default function SmartRecommendations({
     }
   }, [videoTitle]);
 
-  const fetchDoubanRecommendations = useCallback(async () => {
-    if (!doubanId) return;
-
-    try {
-      console.log('正在获取豆瓣推荐');
-      setLoading(true);
-
-      const cacheKey = recommendationCacheKeys.doubanRecommendations(doubanId);
-      const cached = getRecommendationCache<Recommendation[]>(cacheKey);
-
-      if (cached && cached.length > 0) {
-        console.log('使用缓存的豆瓣推荐数据');
-        setRecommendations(cached);
-        setLoading(false);
-        return;
-      }
-
-      const response = await fetch(`/api/douban-recommendations?id=${doubanId}`);
-
-      if (!response.ok) {
-        throw new Error('获取豆瓣推荐失败');
-      }
-
-      const result = await response.json();
-      const recommendationsData = result.recommendations || [];
-
-      if (recommendationsData.length > 0) {
-        setRecommendations(recommendationsData);
-        setRecommendationCache(cacheKey, recommendationsData);
-      } else if (allowTmdbFallback()) {
-        // 豆瓣无推荐结果，混合模式下回退 TMDB
-        console.log('豆瓣推荐为空，回退 TMDB');
-        await fetchTMDBRecommendations();
-      }
-    } catch (err) {
-      console.error('获取豆瓣推荐失败:', err);
-      // 混合模式：豆瓣失败回退 TMDB；回退也失败时（内部已兜底）保留已有列表
-      if (allowTmdbFallback()) {
-        console.log('豆瓣推荐失败，回退 TMDB');
-        await fetchTMDBRecommendations();
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [doubanId, allowTmdbFallback, fetchTMDBRecommendations]);
-
   useEffect(() => {
-    const dataSource = getDataSource();
-
-    if (!dataSource) {
-      // 不显示推荐
+    if (!videoTitle) {
       setRecommendations([]);
       return;
     }
-
-    if (dataSource === 'douban') {
-      fetchDoubanRecommendations();
-    } else if (dataSource === 'tmdb') {
-      fetchTMDBRecommendations();
-    }
-  }, [getDataSource, fetchDoubanRecommendations, fetchTMDBRecommendations]);
-
-  // 如果不应该显示推荐，返回null
-  const dataSource = getDataSource();
-  if (!dataSource) {
-    return null;
-  }
+    fetchTMDBRecommendations();
+  }, [videoTitle, fetchTMDBRecommendations]);
 
   // 仅在首次加载（尚无任何数据）时展示加载动画；
   // 刷新/回退时保留已有内容，避免"一闪隐藏"
@@ -230,16 +133,15 @@ export default function SmartRecommendations({
           <ScrollableRow scrollDistance={600} bottomPadding='pb-2'>
             {recommendations.map((rec, index) => (
               <div
-                key={rec.doubanId || rec.tmdbId || index}
+                key={rec.tmdbId || index}
                 className='min-w-[96px] w-24 sm:min-w-[140px] sm:w-[140px]'
               >
                 <VideoCard
                   title={rec.title}
                   poster={rec.poster}
                   rate={rec.rating}
-                  douban_id={rec.doubanId ? parseInt(rec.doubanId) : undefined}
                   tmdb_id={rec.tmdbId}
-                  from={rec.doubanId ? 'douban' : 'tmdb'}
+                  from='tmdb'
                 />
               </div>
             ))}

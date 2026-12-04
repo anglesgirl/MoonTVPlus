@@ -67,7 +67,6 @@ import {
   saveSkipConfig,
   subscribeToDataUpdates,
 } from '@/lib/db.client';
-import { getDoubanDetail } from '@/lib/douban.client';
 import { isEpisodeHiddenByFilter, normalizeEpisodeFilterConfig } from '@/lib/episode-filter';
 import { appendSpecialSourceParam, isSpecialSourceContext } from '@/lib/special-source.client';
 import {
@@ -125,7 +124,6 @@ import {
   loadCustomAdFilterCode,
 } from '@/lib/hls-ad-filter.client';
 import { useEnableAIComments } from '@/hooks/useEnableAIComments';
-import { useEnableComments } from '@/hooks/useEnableComments';
 import { useWatchRoomContextSafe } from '@/components/WatchRoomProvider';
 import {
   getRoomRemotePlaybackRate,
@@ -138,7 +136,6 @@ import AIComments from '@/components/AIComments';
 import CorrectDialog from '@/components/CorrectDialog';
 import DanmakuFilterSettings from '@/components/DanmakuFilterSettings';
 import DetailPanel from '@/components/DetailPanel';
-import DoubanComments from '@/components/DoubanComments';
 import DownloadEpisodeSelector from '@/components/DownloadEpisodeSelector';
 import Drawer from '@/components/Drawer';
 import EpisodeSelector from '@/components/EpisodeSelector';
@@ -309,7 +306,6 @@ function PlayPageClient() {
   const LOCAL_TRANSCODER_BASE_URL = 'http://localhost:19080';
   const router = useRouter();
   const searchParams = useSearchParams();
-  const enableComments = useEnableComments();
   const enableAIComments = useEnableAIComments();
   const { addDownloadTask } = useDownload();
   const { siteName } = useSite();
@@ -838,7 +834,7 @@ function PlayPageClient() {
   // 豆瓣额外信息
   const [doubanCardSubtitle, setDoubanCardSubtitle] = useState<string>('');
   const [doubanAka, setDoubanAka] = useState<string[]>([]);
-  const [doubanYear, setDoubanYear] = useState<string>(''); // 从 pubdate 提取的年份
+  const [doubanYear, setDoubanYear] = useState<string>(''); // 年份（现由 TMDB releaseDate 填充）
 
   // 纠错后的描述信息（用于显示，不触发 detail 更新）
   const [correctedDesc, setCorrectedDesc] = useState<string>('');
@@ -1540,69 +1536,8 @@ function PlayPageClient() {
     loadDanmakuForEpisode(currentEpisodeIndex);
   }, [currentEpisodeIndex, videoTitle, loading, isDirectPlay]);
 
-  // 获取豆瓣评分数据
-  useEffect(() => {
-    const fetchDoubanRating = async () => {
-      if (isDirectPlay) {
-        setDoubanRating(null);
-        setDoubanCardSubtitle('');
-        setDoubanAka([]);
-        setDoubanYear('');
-        return;
-      }
-
-      if (!videoDoubanId || videoDoubanId === 0) {
-        setDoubanRating(null);
-        setDoubanCardSubtitle('');
-        setDoubanAka([]);
-        setDoubanYear('');
-        return;
-      }
-
-      try {
-        const doubanData = await getDoubanDetail(videoDoubanId.toString());
-
-        // 设置评分
-        if (doubanData.rating) {
-          setDoubanRating({
-            value: doubanData.rating.value,
-            count: doubanData.rating.count,
-            star_count: doubanData.rating.star_count,
-          });
-        } else {
-          setDoubanRating(null);
-        }
-
-        // 设置 card_subtitle
-        if (doubanData.card_subtitle) {
-          setDoubanCardSubtitle(doubanData.card_subtitle);
-        }
-
-        // 设置 aka（别名）
-        if (doubanData.aka && doubanData.aka.length > 0) {
-          setDoubanAka(doubanData.aka);
-        }
-
-        // 处理 pubdate 获取年份
-        if (doubanData.pubdate && doubanData.pubdate.length > 0) {
-          const pubdateStr = doubanData.pubdate[0];
-          // 删除括号中的内容，包括括号
-          const yearMatch = pubdateStr.replace(/\([^)]*\)/g, '').trim();
-          if (yearMatch) {
-            setDoubanYear(yearMatch);
-          }
-        }
-      } catch (error) {
-        console.error('获取豆瓣评分失败:', error);
-        setDoubanRating(null);
-        setDoubanCardSubtitle('');
-        setDoubanAka([]);
-        setDoubanYear('');
-      }
-    };
-
-    fetchDoubanRating();
-  }, [videoDoubanId, isDirectPlay]);
+  // 评分改走 TMDB：由下方的 TMDB 背景请求（populateDoubanFieldsFromTMDB）填充，
+  // 不再调豆瓣详情接口
 
   // 获取TMDB背景图
   useEffect(() => {
@@ -1649,9 +1584,8 @@ function PlayPageClient() {
               setTmdbBackdrop(null);
             }
 
-            if (!videoDoubanId || videoDoubanId === 0) {
-              populateDoubanFieldsFromTMDB(detailsCache);
-            }
+            // 评分改走 TMDB：始终用 TMDB 数据填充评分 / 年份 / 类型
+            populateDoubanFieldsFromTMDB(detailsCache);
             populatePlayMetadataFromTMDB(detailsCache);
             return;
           }
@@ -1677,10 +1611,8 @@ function PlayPageClient() {
           setTmdbBackdrop(null);
         }
 
-        // 如果没有豆瓣ID，使用TMDb数据补充
-        if (!videoDoubanId || videoDoubanId === 0) {
-          populateDoubanFieldsFromTMDB(result);
-        }
+        // 评分改走 TMDB：始终用 TMDB 数据填充评分 / 年份 / 类型
+        populateDoubanFieldsFromTMDB(result);
         populatePlayMetadataFromTMDB(result);
 
         // 保存title到tmdbId的映射到localStorage（1个月）
@@ -1753,14 +1685,14 @@ function PlayPageClient() {
       }
     };
 
-    // 辅助函数：使用TMDb数据填充豆瓣字段
+    // 辅助函数：使用TMDb数据填充评分字段（评分改走 TMDB）
     const populateDoubanFieldsFromTMDB = (tmdbData: any) => {
       // 设置评分
       if (tmdbData.rating) {
         const ratingValue = parseFloat(tmdbData.rating);
         setDoubanRating({
           value: ratingValue,
-          count: 0, // TMDb不提供评分人数
+          count: tmdbData.voteCount || 0,
           star_count: Math.round(ratingValue / 2), // 转换为5星制
         });
       }
@@ -1784,7 +1716,7 @@ function PlayPageClient() {
     };
 
     fetchTMDBBackdrop();
-  }, [videoTitle, videoDoubanId, isDirectPlay]);
+  }, [videoTitle, isDirectPlay]);
 
   // 复用背景请求解析出的 tmdbId，拉取该剧集当前季的分集名称（懒加载，按需触发）
   const loadTmdbEpisodeNames = useCallback(
@@ -12772,32 +12704,6 @@ function PlayPageClient() {
                           alt={videoTitle}
                           className='w-full h-full object-cover'
                         />
-
-                        {/* 豆瓣链接按钮 */}
-                        {videoDoubanId !== 0 && (
-                          <a
-                            href={`https://movie.douban.com/subject/${videoDoubanId.toString()}`}
-                            target='_blank'
-                            rel='noopener noreferrer'
-                            className='absolute top-3 left-3'
-                          >
-                            <div className='bg-green-500 text-white text-xs font-bold w-8 h-8 rounded-full flex items-center justify-center shadow-md hover:bg-green-600 hover:scale-[1.1] transition-all duration-300 ease-out'>
-                              <svg
-                                width='16'
-                                height='16'
-                                viewBox='0 0 24 24'
-                                fill='none'
-                                stroke='currentColor'
-                                strokeWidth='2'
-                                strokeLinecap='round'
-                                strokeLinejoin='round'
-                              >
-                                <path d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'></path>
-                                <path d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'></path>
-                              </svg>
-                            </div>
-                          </a>
-                        )}
                       </>
                     ) : (
                       isNetdiskSource(detail?.source) ? (
@@ -12815,33 +12721,8 @@ function PlayPageClient() {
               </div>
             </div>
 
-            {/* 推荐区域 */}
-            <SmartRecommendations
-              doubanId={videoDoubanId !== 0 ? videoDoubanId : undefined}
-              videoTitle={videoTitle}
-            />
-
-            {/* 豆瓣评论区域 */}
-            {videoDoubanId !== 0 && enableComments && (
-              <div className='mt-6 -mx-3 md:mx-0 md:px-4'>
-                <div className='bg-white/50 dark:bg-gray-800/50 backdrop-blur-sm rounded-xl border border-gray-200/50 dark:border-gray-700/50 overflow-hidden'>
-                  {/* 标题 */}
-                  <div className='px-3 md:px-6 py-4 border-b border-gray-200 dark:border-gray-700'>
-                    <h3 className='text-lg font-semibold text-gray-900 dark:text-white flex items-center gap-2'>
-                      <svg className='w-5 h-5' fill='currentColor' viewBox='0 0 24 24'>
-                        <path d='M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 3c1.66 0 3 1.34 3 3s-1.34 3-3 3-3-1.34-3-3 1.34-3 3-3zm0 14.2c-2.5 0-4.71-1.28-6-3.22.03-1.99 4-3.08 6-3.08 1.99 0 5.97 1.09 6 3.08-1.29 1.94-3.5 3.22-6 3.22z' />
-                      </svg>
-                      豆瓣评论
-                    </h3>
-                  </div>
-
-                  {/* 评论内容 */}
-                  <div className='p-3 md:p-6'>
-                    <DoubanComments doubanId={videoDoubanId} />
-                  </div>
-                </div>
-              </div>
-            )}
+            {/* 推荐区域（TMDB） */}
+            <SmartRecommendations videoTitle={videoTitle} />
 
             {/* AI评论区域 */}
             {videoTitle && enableAIComments && (
@@ -13096,18 +12977,7 @@ function PlayPageClient() {
           onClose={() => setShowDetailPanel(false)}
           title={detail.title}
           poster={detail.poster}
-          doubanId={
-            // 特殊源使用 tmdb，其他使用 cms（通过 doubanId）
-            // 如果有豆瓣ID且不为0，传入doubanId
-            detail.source === 'openlist' ||
-              isNetdiskSource(detail.source) ||
-              detail.source?.startsWith('emby') ||
-              detail.source === 'xiaoya'
-              ? undefined
-              : detail.douban_id && detail.douban_id !== 0
-                ? detail.douban_id
-                : undefined
-          }
+          doubanId={undefined}
           tmdbId={
             // 特殊源使用 tmdb
             detail.source === 'openlist' ||
@@ -13121,13 +12991,11 @@ function PlayPageClient() {
           year={detail.year}
           currentEpisode={currentEpisodeIndex + 1}
           cmsData={
-            // 非特殊源使用 cms 数据
-            // 但如果有豆瓣ID且不为0，则不传入cmsData，优先使用豆瓣数据
+            // 非特殊源使用 cms 数据（豆瓣已下线，不再优先豆瓣）
             detail.source !== 'openlist' &&
               !isNetdiskSource(detail.source) &&
               !detail.source?.startsWith('emby') &&
-              detail.source !== 'xiaoya' &&
-              !(detail.douban_id && detail.douban_id !== 0)
+              detail.source !== 'xiaoya'
               ? {
                 desc: detail.desc,
                 episodes: detail.episodes,

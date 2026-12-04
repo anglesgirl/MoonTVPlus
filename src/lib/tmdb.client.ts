@@ -828,3 +828,134 @@ export async function getTMDBImages(
     return { code: 500, images: null };
   }
 }
+
+/**
+ * TMDB 探索（discover）查询参数
+ */
+export interface TMDBDiscoverParams {
+  kind: 'movie' | 'tv';
+  /** TMDB 类型 ID，如 35（喜剧）、18（剧情） */
+  genre?: number;
+  /** 原始语言，如 zh / en / ko / ja */
+  language?: string;
+  /** 出品国家/地区，如 CN / US / JP / KR / HK / TW */
+  country?: string;
+  /** 单一年份，如 2026 */
+  year?: number;
+  /** 年份下限 YYYY-MM-DD */
+  yearGte?: string;
+  /** 年份上限 YYYY-MM-DD */
+  yearLte?: string;
+  /** TMDB sort_by，如 popularity.desc / vote_average.desc */
+  sortBy?: string;
+  /** 最少评分数 */
+  voteCountGte?: number;
+  /** 最多评分数 */
+  voteCountLte?: number;
+  /** 页码（1 起） */
+  page?: number;
+}
+
+/**
+ * TMDB 探索：按类型 / 题材 / 语言 / 国家 / 年代 / 评分筛选
+ * @param apiKey - TMDB API Key
+ * @param params - 探索参数
+ * @param proxy - 代理服务器地址
+ * @param reverseProxyBaseUrl - 反代 Base URL
+ * @returns 探索结果列表（统一 TMDBItem 格式）
+ */
+export async function getTMDBDiscover(
+  apiKey: string,
+  params: TMDBDiscoverParams,
+  proxy?: string,
+  reverseProxyBaseUrl?: string
+): Promise<{
+  code: number;
+  list: TMDBItem[];
+  page: number;
+  total_pages: number;
+  total_results: number;
+}> {
+  try {
+    const actualKey = getNextApiKey(apiKey);
+    if (!actualKey) {
+      return { code: 400, list: [], page: 1, total_pages: 0, total_results: 0 };
+    }
+
+    const baseUrl = reverseProxyBaseUrl || DEFAULT_TMDB_BASE_URL;
+    const query = new URLSearchParams({
+      api_key: actualKey,
+      language: 'zh-CN',
+      page: String(params.page && params.page > 0 ? params.page : 1),
+      sort_by: params.sortBy || 'popularity.desc',
+      include_adult: 'false',
+    });
+
+    if (params.genre) {
+      query.set('with_genres', String(params.genre));
+    }
+    if (params.language) {
+      query.set('with_original_language', params.language);
+    }
+    if (params.country) {
+      query.set('with_origin_country', params.country);
+    }
+    if (params.year) {
+      query.set(
+        params.kind === 'movie' ? 'primary_release_year' : 'first_air_date_year',
+        String(params.year)
+      );
+    }
+    if (params.yearGte) {
+      query.set(
+        params.kind === 'movie' ? 'primary_release_date.gte' : 'first_air_date.gte',
+        params.yearGte
+      );
+    }
+    if (params.yearLte) {
+      query.set(
+        params.kind === 'movie' ? 'primary_release_date.lte' : 'first_air_date.lte',
+        params.yearLte
+      );
+    }
+    if (params.voteCountGte !== undefined) {
+      query.set('vote_count.gte', String(params.voteCountGte));
+    }
+    if (params.voteCountLte !== undefined) {
+      query.set('vote_count.lte', String(params.voteCountLte));
+    }
+
+    const url = `${baseUrl}/3/discover/${params.kind}?${query.toString()}`;
+    const response = await universalFetch(url, proxy);
+
+    if (!response.ok) {
+      console.error('TMDB Discover API 请求失败:', response.status, response.statusText);
+      return { code: response.status, list: [], page: 1, total_pages: 0, total_results: 0 };
+    }
+
+    const data: any = await response.json();
+
+    const items: TMDBItem[] = (data.results || []).map((item: any) => ({
+      id: item.id,
+      title: item.title || item.name,
+      poster_path: item.poster_path,
+      backdrop_path: item.backdrop_path,
+      release_date: item.release_date || item.first_air_date || '',
+      overview: item.overview,
+      vote_average: item.vote_average,
+      media_type: params.kind,
+      genre_ids: item.genre_ids || [],
+    }));
+
+    return {
+      code: 200,
+      list: items,
+      page: data.page || 1,
+      total_pages: data.total_pages || 0,
+      total_results: data.total_results || 0,
+    };
+  } catch (error) {
+    console.error('获取 TMDB 探索数据失败:', error);
+    return { code: 500, list: [], page: 1, total_pages: 0, total_results: 0 };
+  }
+}
