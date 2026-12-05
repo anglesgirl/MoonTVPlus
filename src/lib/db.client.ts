@@ -1306,7 +1306,7 @@ export async function getSearchHistory(): Promise<string[]> {
   }
 
   // 数据库存储模式：使用混合缓存策略（包括 redis 和 upstash）
-  if (STORAGE_TYPE !== 'localstorage') {
+  if (STORAGE_TYPE !== 'localstorage' && !isGuestLocalPlayRecords()) {
     // 优先从缓存获取数据
     const cachedData = cacheManager.getCachedSearchHistory();
 
@@ -1384,7 +1384,7 @@ export async function addSearchHistory(keyword: string): Promise<void> {
   }
 
   // 数据库存储模式：乐观更新策略（包括 redis 和 upstash）
-  if (STORAGE_TYPE !== 'localstorage') {
+  if (STORAGE_TYPE !== 'localstorage' && !isGuestLocalPlayRecords()) {
     // 立即更新缓存
     const cachedHistory = cacheManager.getCachedSearchHistory() || [];
     const newHistory = [trimmed, ...cachedHistory.filter((k) => k !== trimmed)];
@@ -1450,7 +1450,7 @@ export async function clearSearchHistory(): Promise<void> {
   }
 
   // 数据库存储模式：乐观更新策略（包括 redis 和 upstash）
-  if (STORAGE_TYPE !== 'localstorage') {
+  if (STORAGE_TYPE !== 'localstorage' && !isGuestLocalPlayRecords()) {
     // 立即更新缓存
     cacheManager.cacheSearchHistory([]);
 
@@ -1498,7 +1498,7 @@ export async function deleteSearchHistory(keyword: string): Promise<void> {
   }
 
   // 数据库存储模式：乐观更新策略（包括 redis 和 upstash）
-  if (STORAGE_TYPE !== 'localstorage') {
+  if (STORAGE_TYPE !== 'localstorage' && !isGuestLocalPlayRecords()) {
     // 立即更新缓存
     const cachedHistory = cacheManager.getCachedSearchHistory() || [];
     const newHistory = cachedHistory.filter((k) => k !== trimmed);
