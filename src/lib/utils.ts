@@ -911,6 +911,12 @@ export async function getVideoResolutionFromM3u8(
           });
         if (fromCache) return;
 
+        // 速度合理性校验：单分片速度超过 50 MB/s 基本不可能是真实网络传输，
+        // 而是浏览器缓存/内存命中但 PerformanceResourceTiming 没对上时间窗
+        // （测速与正在播放的同一源共用缓存时最常见），计入会算出 88 MB/s 这种假速度。
+        // 直接丢弃该分片的采样，等真实网络分片。
+        if (size / loadTime > 52428.8) return;
+
         sampledBytes += size;
         sampledLoadTime += loadTime;
         if (samplingTimeout === undefined) {
