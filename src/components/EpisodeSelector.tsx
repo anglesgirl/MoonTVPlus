@@ -638,7 +638,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
     return true;
   });
 
-  // 读取测速超时设置，默认6秒
+  // 读取测速超时设置，默认10秒
   const [speedTestTimeout] = useState<number>(() => {
     if (typeof window !== 'undefined') {
       const saved = localStorage.getItem('speedTestTimeout');
@@ -646,7 +646,7 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
         return Number(saved);
       }
     }
-    return 6000;
+    return 10000;
   });
 
   /** 桥接解析（含 Spider）的独立上限。 */
@@ -919,7 +919,18 @@ const EpisodeSelector: React.FC<EpisodeSelectorProps> = ({
 
     setTestingLines((prev) => new Set(prev).add(sourceKey));
     try {
-      const info = await probeStream(episodeUrl);
+      let info: Awaited<ReturnType<typeof probeStream>>;
+      try {
+        info = await probeStream(episodeUrl);
+      } catch (firstErr) {
+        // 测速超时重试一次：源站冷启动时首个 m3u8 常常超过默认超时，
+        // 但点播放时已预热能正常出速度；重试一次再判超时，避免把能播的源标成超时。
+        if (firstErr instanceof SpeedTestError && firstErr.type === 'timeout') {
+          info = await probeStream(episodeUrl);
+        } else {
+          throw firstErr;
+        }
+      }
       if (isTVBoxBridgeSource(source.source) && info.loadSpeed === '未知') {
         writeErrorInfo('timeout');
         return;
