@@ -5853,10 +5853,17 @@ function PlayPageClient() {
     };
 
     const filterSourcesForCurrentVideo = (items: SearchResult[]): SearchResult[] => {
+      // 标题匹配：精确相等，或一方是另一方的前缀（处理副标题差异，
+      // 如首页 TMDB 标题“复仇者联盟5”与源标题“复仇者联盟5：毁灭日”）。
+      const isTitleMatch = (a: string, b: string): boolean => {
+        const na = normalizeTitle(a).toLowerCase();
+        const nb = normalizeTitle(b).toLowerCase();
+        if (!na || !nb) return false;
+        return na === nb || na.startsWith(nb) || nb.startsWith(na);
+      };
       return items.filter(
         (result: SearchResult) =>
-          normalizeTitle(result.title).toLowerCase() ===
-          normalizeTitle(videoTitleRef.current).toLowerCase() &&
+          isTitleMatch(result.title, videoTitleRef.current) &&
           (videoYearRef.current
             ? result.year.toLowerCase() === videoYearRef.current.toLowerCase() ||
               !result.year ||
